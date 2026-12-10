@@ -1,5 +1,7 @@
-# Local user configuration (contains personal paths/preferences)
+# Local user configuration, session state, and logs
 config.json
+closed_apps_session.json
+katana_power.log
 
 # Build artifacts and executables
 *.exe

@@ -38,6 +38,7 @@ namespace KatanaPowerToggle
             {
                 TestConfigRoundTrip();
                 TestAutoSwitchPolicy();
+                TestSessionStoreAndRecordExtraction();
                 TestProtectedProcessTree();
                 TestDisplayRefreshAndBrightnessInvariant();
                 TestGpuStatusNonWaking();
@@ -152,6 +153,88 @@ namespace KatanaPowerToggle
             Assert(coord.ResolveAfterDebounce(true) == AutoAction.None, "After manual override resolve should be None");
 
             Console.WriteLine("[PASS] TestAutoSwitchPolicy");
+        }
+
+        private static void TestSessionStoreAndRecordExtraction()
+        {
+            AppConfig cfg = AppConfig.CreateDefault();
+            cfg.KillPythonScriptsMatching.Add("sample_worker.py");
+
+            // 1. Verify PrettyPrintJson handles strings ending in escaped backslashes cleanly
+            string trickyRaw = "{\"Path\":\"C:\\\\foo\\\\\",\"Note\":\"\\\"quoted\\\"\"}";
+            string pretty = ConfigManager.PrettyPrintJson(trickyRaw);
+            Assert(pretty.Contains("\n"), "PrettyPrintJson should format JSON with newlines");
+
+            // 2. Verify ExtractClosedAppRecords deduplicates multi-process apps & skips helpers
+            List<ProcInfo> fakeTargets = new List<ProcInfo>();
+            fakeTargets.Add(new ProcInfo { Pid = 101, ParentPid = 1, BaseName = "chrome", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "\"notepad.exe\" --profile-directory=Default" });
+            fakeTargets.Add(new ProcInfo { Pid = 102, ParentPid = 101, BaseName = "chrome", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "\"notepad.exe\" --type=renderer" });
+            fakeTargets.Add(new ProcInfo { Pid = 201, ParentPid = 1, BaseName = "Lively.Watchdog", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "" });
+            fakeTargets.Add(new ProcInfo { Pid = 202, ParentPid = 1, BaseName = "Lively", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "" });
+            fakeTargets.Add(new ProcInfo { Pid = 203, ParentPid = 202, BaseName = "mpv", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "" });
+            fakeTargets.Add(new ProcInfo { Pid = 301, ParentPid = 1, BaseName = "ollama app", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "" });
+            fakeTargets.Add(new ProcInfo { Pid = 302, ParentPid = 301, BaseName = "ollama", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "ollama.exe serve" });
+            fakeTargets.Add(new ProcInfo { Pid = 401, ParentPid = 1, BaseName = "steam", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "\"steam.exe\" -silent" });
+            fakeTargets.Add(new ProcInfo { Pid = 402, ParentPid = 401, BaseName = "steamwebhelper", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "" });
+            fakeTargets.Add(new ProcInfo { Pid = 501, ParentPid = 1, BaseName = "NVIDIA Overlay", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "" });
+            fakeTargets.Add(new ProcInfo { Pid = 601, ParentPid = 1, BaseName = "pythonw", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "\"C:\\py\\pythonw.exe\" \"D:\\scripts\\sample_worker.py\"" });
+            fakeTargets.Add(new ProcInfo { Pid = 602, ParentPid = 601, BaseName = "pythonw", ExecutablePath = @"C:\Windows\System32\notepad.exe", CommandLine = "\"C:\\uv\\pythonw.exe\" \"D:\\scripts\\sample_worker.py\"" });
+
+            List<ClosedAppRecord> extracted = ProcessManager.ExtractClosedAppRecords(cfg, fakeTargets);
+            Assert(extracted.Count == 5, "Expected 5 deduplicated records (chrome, Lively, ollama app, steam, sample_worker.py), got " + extracted.Count);
+
+            bool hasSteamSilent = false;
+            bool hasCleanChrome = false;
+            bool hasPythonParentOnly = false;
+            for (int i = 0; i < extracted.Count; i++)
+            {
+                ClosedAppRecord r = extracted[i];
+                Assert(!string.Equals(r.DisplayName, "NVIDIA Overlay", StringComparison.OrdinalIgnoreCase), "Skipped helper must not be recorded");
+                Assert(!string.Equals(r.DisplayName, "mpv", StringComparison.OrdinalIgnoreCase), "mpv must not be recorded");
+                Assert(!string.Equals(r.DisplayName, "ollama", StringComparison.OrdinalIgnoreCase), "ollama daemon must be skipped when ollama app is present");
+                if (string.Equals(r.DisplayName, "steam", StringComparison.OrdinalIgnoreCase) && r.Arguments == "-silent") hasSteamSilent = true;
+                if (string.Equals(r.DisplayName, "chrome", StringComparison.OrdinalIgnoreCase) && r.Arguments == "") hasCleanChrome = true;
+                if (string.Equals(r.DisplayName, "sample_worker.py", StringComparison.OrdinalIgnoreCase) && r.Arguments.Contains("sample_worker.py")) hasPythonParentOnly = true;
+            }
+            Assert(hasSteamSilent, "Steam should retain -silent argument");
+            Assert(hasCleanChrome, "Chrome should relaunch cleanly without volatile flags");
+            Assert(hasPythonParentOnly, "Python script record should capture script args cleanly");
+
+            // 3. Verify TryGetUwpAumid on live SearchHost if present
+            List<ProcInfo> live = ProcessManager.GetProcessSnapshot();
+            for (int i = 0; i < live.Count; i++)
+            {
+                if (string.Equals(live[i].BaseName, "SearchHost", StringComparison.OrdinalIgnoreCase))
+                {
+                    string aumid = ProcessManager.TryGetUwpAumid(live[i].Pid);
+                    Assert(!string.IsNullOrEmpty(aumid), "TryGetUwpAumid should resolve SearchHost AUMID");
+                    break;
+                }
+            }
+
+            // 4. Verify SessionStore MergeAndSave / LoadSession / GetPendingCount / ClearSession
+            string tempSession = Path.Combine(Path.GetTempPath(), "katana_session_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                int count1 = SessionStore.MergeAndSave(tempSession, extracted);
+                Assert(count1 == 5, "MergeAndSave should store 5 records");
+                int count2 = SessionStore.MergeAndSave(tempSession, extracted);
+                Assert(count2 == 5, "Duplicate MergeAndSave should stay at 5 records");
+                Assert(SessionStore.GetPendingCount(tempSession) == 5, "GetPendingCount should return 5");
+
+                ClosedAppSession loaded = SessionStore.LoadSession(tempSession);
+                Assert(loaded.Apps.Count == 5, "Reloaded session should have 5 records");
+                Assert(loaded.Apps[0].Executable == @"C:\Windows\System32\notepad.exe", "Executable path must survive round-trip");
+
+                SessionStore.ClearSession(tempSession);
+                Assert(SessionStore.GetPendingCount(tempSession) == 0, "ClearSession should reset pending count to 0");
+            }
+            finally
+            {
+                if (File.Exists(tempSession)) File.Delete(tempSession);
+            }
+
+            Console.WriteLine("[PASS] TestSessionStoreAndRecordExtraction");
         }
 
         private static void TestProtectedProcessTree()
@@ -276,11 +359,11 @@ namespace KatanaPowerToggle
             TelemetrySnapshot snap = PowerTelemetry.Read(GpuManager.ResolveGpuInstanceId(cfg.GpuInstanceId));
             Assert(snap != null, "TelemetrySnapshot should not be null");
             Assert(snap.FullChargeMWh > 0, "FullChargeMWh should be > 0");
-            Assert(snap.VoltageMv > 0, "VoltageMv should be > 0");
+            Assert(snap.VoltageMv > 0 && snap.VoltageVolts > 10.0, "VoltageMv/VoltageVolts should be valid (> 10V)");
             Assert(snap.RefreshRateHz > 0, "RefreshRateHz should be > 0");
             Console.WriteLine(string.Format(
-                "[PASS] TestTelemetry (Pct={0}%, Rem={1}mWh, Full={2}mWh, W={3:0.0}W, Hz={4}, GPU={5})",
-                snap.ChargePct, snap.RemainingMWh, snap.FullChargeMWh, snap.PowerWatts, snap.RefreshRateHz, snap.GpuStatus.DisplayText));
+                "[PASS] TestTelemetry (Pct={0}%, V={1:0.00}V, Rem={2}mWh, Full={3}mWh, W={4:0.0}W, Hz={5}, GPU={6})",
+                snap.ChargePct, snap.VoltageVolts, snap.RemainingMWh, snap.FullChargeMWh, snap.PowerWatts, snap.RefreshRateHz, snap.GpuStatus.DisplayText));
         }
 
         private static void TestLogoAndIconAssets()

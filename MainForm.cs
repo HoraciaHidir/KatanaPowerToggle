@@ -114,6 +114,8 @@ namespace KatanaPowerToggle
     public class MainForm : Form
     {
         private readonly string _configPath;
+        private readonly string _sessionPath;
+        private readonly string _logPath;
         private AppConfig _config;
         private AutoSwitchCoordinator _autoCoordinator;
         private bool _isBusy;
@@ -133,11 +135,18 @@ namespace KatanaPowerToggle
         private Button _btnAcMode;
 
         private Label _valBattery;
+        private Label _valVoltage;
         private Label _valWatts;
+        private Label _valCapacity;
+
         private Label _valHz;
         private Label _valGpu;
+        private Label _hdrHealthOrTime;
+        private Label _valHealthOrTime;
+        private Label _valQueuedApps;
 
         private Label _lblStatus;
+        private LinkLabel _lnkLog;
         private LinkLabel _lnkConfig;
 
         private System.Windows.Forms.Timer _telemetryTimer;
@@ -156,10 +165,14 @@ namespace KatanaPowerToggle
         private static readonly Color AccentBatteryBg = Color.FromArgb(52, 38, 18);
         private static readonly Color AccentAc = Color.FromArgb(34, 197, 94);
         private static readonly Color AccentAcBg = Color.FromArgb(20, 48, 36);
+        private static readonly Color AccentWarnRed = Color.FromArgb(248, 113, 113);
 
         public MainForm()
         {
-            _configPath = ConfigManager.GetConfigPath(AppDomain.CurrentDomain.BaseDirectory);
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            _configPath = ConfigManager.GetConfigPath(baseDir);
+            _sessionPath = SessionStore.GetSessionPath(baseDir);
+            _logPath = SessionStore.GetLogPath(baseDir);
             _config = ConfigManager.LoadOrCreate(_configPath);
 
             _lastPowerOnlineKnown = IsPowerOnlineNow();
@@ -190,7 +203,7 @@ namespace KatanaPowerToggle
         private void InitializeUi()
         {
             Text = "Katana Power Toggle";
-            ClientSize = new Size(480, 388);
+            ClientSize = new Size(480, 444);
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -278,7 +291,7 @@ namespace KatanaPowerToggle
             _autoCard.Controls.Add(_autoToggle);
 
             _btnBatteryMode = CreateModeButton(
-                string.Format("ŞARJ ALETİ YOK\n\n{0} Hz  •  {1} Kapalı\nGereksiz Uygulamalar Temiz", _config.BatteryRefreshRate, gpuLabel),
+                string.Format("ŞARJ ALETİ YOK\n\n{0} Hz  •  {1} Kapalı\nUygulamaları Kaydet & Kapat", _config.BatteryRefreshRate, gpuLabel),
                 new Point(20, 124),
                 new Size(212, 122),
                 AccentBatteryBg,
@@ -290,7 +303,7 @@ namespace KatanaPowerToggle
             Controls.Add(_btnBatteryMode);
 
             _btnAcMode = CreateModeButton(
-                string.Format("ŞARJ ALETİ VAR\n\n{0} Hz  •  {1} Açık\nUygulamalar Otomatik Açık", _config.AcRefreshRate, gpuLabel),
+                string.Format("ŞARJ ALETİ VAR\n\n{0} Hz  •  {1} Açık\nKapananları Geri Başlat", _config.AcRefreshRate, gpuLabel),
                 new Point(248, 124),
                 new Size(212, 122),
                 AccentAcBg,
@@ -302,37 +315,59 @@ namespace KatanaPowerToggle
             Controls.Add(_btnAcMode);
 
             Panel metricsPanel = new Panel();
-            metricsPanel.Location = new Point(20, 260);
-            metricsPanel.Size = new Size(440, 74);
+            metricsPanel.Location = new Point(20, 258);
+            metricsPanel.Size = new Size(440, 126);
             metricsPanel.BackColor = CardDark;
             metricsPanel.Paint += delegate(object sender, PaintEventArgs e)
             {
                 using (Pen pen = new Pen(BorderSubtle, 1f))
                 {
                     e.Graphics.DrawRectangle(pen, 0, 0, metricsPanel.Width - 1, metricsPanel.Height - 1);
+                    e.Graphics.DrawLine(pen, 14, 63, metricsPanel.Width - 14, 63);
                 }
             };
             Controls.Add(metricsPanel);
 
-            _valBattery = AddMetricColumn(metricsPanel, "PİL", "-- %", 10, 98);
-            _valWatts = AddMetricColumn(metricsPanel, "GÜÇ", "-- W", 114, 98);
-            _valHz = AddMetricColumn(metricsPanel, "EKRAN", "-- Hz", 218, 94);
-            _valGpu = AddMetricColumn(metricsPanel, gpuLabel, "...", 318, 112);
+            Label hdrTemp;
+            // Row 1: PİL | VOLTAJ | GÜÇ | KAPASİTE
+            _valBattery = AddMetricCell(metricsPanel, "PİL", "-- %", 8, 8, 92, out hdrTemp);
+            _valVoltage = AddMetricCell(metricsPanel, "VOLTAJ", "-- V", 104, 8, 98, out hdrTemp);
+            _valWatts = AddMetricCell(metricsPanel, "GÜÇ", "-- W", 206, 8, 102, out hdrTemp);
+            _valCapacity = AddMetricCell(metricsPanel, "KAPASİTE", "-- Wh", 312, 8, 118, out hdrTemp);
+
+            // Row 2: EKRAN | GPU | SÜRE/SAĞLIK | KAYITLI APP
+            _valHz = AddMetricCell(metricsPanel, "EKRAN", "-- Hz", 8, 70, 92, out hdrTemp);
+            _valGpu = AddMetricCell(metricsPanel, gpuLabel, "...", 104, 70, 110, out hdrTemp);
+            _valHealthOrTime = AddMetricCell(metricsPanel, "SAĞLIK", "--", 218, 70, 102, out _hdrHealthOrTime);
+            _valQueuedApps = AddMetricCell(metricsPanel, "KAYITLI APP", "0 beklemede", 322, 70, 110, out hdrTemp);
 
             _lblStatus = new Label();
             _lblStatus.Text = BuildInitialStatusText();
             _lblStatus.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             _lblStatus.ForeColor = TextMuted;
-            _lblStatus.Location = new Point(20, 344);
-            _lblStatus.Size = new Size(358, 36);
+            _lblStatus.Location = new Point(20, 396);
+            _lblStatus.Size = new Size(332, 38);
             Controls.Add(_lblStatus);
+
+            _lnkLog = new LinkLabel();
+            _lnkLog.Text = "log";
+            _lnkLog.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
+            _lnkLog.LinkColor = Color.FromArgb(96, 165, 250);
+            _lnkLog.ActiveLinkColor = Color.White;
+            _lnkLog.Location = new Point(360, 398);
+            _lnkLog.AutoSize = true;
+            _lnkLog.LinkClicked += delegate(object sender, LinkLabelLinkClickedEventArgs e)
+            {
+                OpenLogOrSessionInNotepad();
+            };
+            Controls.Add(_lnkLog);
 
             _lnkConfig = new LinkLabel();
             _lnkConfig.Text = "config.json";
             _lnkConfig.Font = new Font("Segoe UI", 8.5f, FontStyle.Regular);
             _lnkConfig.LinkColor = Color.FromArgb(96, 165, 250);
             _lnkConfig.ActiveLinkColor = Color.White;
-            _lnkConfig.Location = new Point(392, 346);
+            _lnkConfig.Location = new Point(392, 398);
             _lnkConfig.AutoSize = true;
             _lnkConfig.LinkClicked += delegate(object sender, LinkLabelLinkClickedEventArgs e)
             {
@@ -347,6 +382,24 @@ namespace KatanaPowerToggle
                 }
             };
             Controls.Add(_lnkConfig);
+        }
+
+        private void OpenLogOrSessionInNotepad()
+        {
+            try
+            {
+                string target = File.Exists(_logPath) ? _logPath : _sessionPath;
+                if (!File.Exists(target))
+                {
+                    SessionStore.AppendLog(_logPath, "Kayıt defteri oluşturuldu.");
+                    target = _logPath;
+                }
+                Process.Start("notepad.exe", string.Format("\"{0}\"", target));
+            }
+            catch (Exception ex)
+            {
+                _lblStatus.Text = "Log açılamadı: " + ex.Message;
+            }
         }
 
         private void InitializeTray()
@@ -548,23 +601,23 @@ namespace KatanaPowerToggle
             return btn;
         }
 
-        private Label AddMetricColumn(Panel parent, string title, string initialValue, int x, int width)
+        private Label AddMetricCell(Panel parent, string title, string initialValue, int x, int y, int width, out Label headerLabel)
         {
-            Label lblHeader = new Label();
-            lblHeader.Text = title;
-            lblHeader.Font = new Font("Segoe UI", 7.5f, FontStyle.Bold);
-            lblHeader.ForeColor = TextMuted;
-            lblHeader.Location = new Point(x, 12);
-            lblHeader.Size = new Size(width, 16);
-            lblHeader.TextAlign = ContentAlignment.MiddleCenter;
-            parent.Controls.Add(lblHeader);
+            headerLabel = new Label();
+            headerLabel.Text = title;
+            headerLabel.Font = new Font("Segoe UI", 7.2f, FontStyle.Bold);
+            headerLabel.ForeColor = TextMuted;
+            headerLabel.Location = new Point(x, y);
+            headerLabel.Size = new Size(width, 15);
+            headerLabel.TextAlign = ContentAlignment.MiddleCenter;
+            parent.Controls.Add(headerLabel);
 
             Label lblVal = new Label();
             lblVal.Text = initialValue;
-            lblVal.Font = new Font("Segoe UI Semibold", 10.5f, FontStyle.Bold);
+            lblVal.Font = new Font("Segoe UI Semibold", 9.8f, FontStyle.Bold);
             lblVal.ForeColor = TextPrimary;
-            lblVal.Location = new Point(x, 34);
-            lblVal.Size = new Size(width, 26);
+            lblVal.Location = new Point(x, y + 18);
+            lblVal.Size = new Size(width, 24);
             lblVal.TextAlign = ContentAlignment.MiddleCenter;
             parent.Controls.Add(lblVal);
 
@@ -592,8 +645,8 @@ namespace KatanaPowerToggle
             _config = ConfigManager.LoadOrCreate(_configPath);
             string gpuLabel = GpuManager.GetGpuShortName(_config.GpuInstanceId);
             SetBusy(true, triggeredAutomatically
-                ? string.Format("Otomatik Pil Modu: {0} Hz, uygulamalar temizleniyor, {1} kapatılıyor...", _config.BatteryRefreshRate, gpuLabel)
-                : string.Format("Pil modu uygulanıyor: {0} Hz, uygulamalar temizleniyor, {1} kapatılıyor...", _config.BatteryRefreshRate, gpuLabel));
+                ? string.Format("Otomatik Pil Modu: {0} Hz, uygulamalar kaydedilip kapatılıyor, {1} kapatılıyor...", _config.BatteryRefreshRate, gpuLabel)
+                : string.Format("Pil modu uygulanıyor: {0} Hz, uygulamalar kaydedilip kapatılıyor, {1} kapatılıyor...", _config.BatteryRefreshRate, gpuLabel));
 
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
@@ -605,8 +658,9 @@ namespace KatanaPowerToggle
                     DisplayManager.SetRefreshRate(_config.BatteryRefreshRate, out hzMsg);
                     notes.Add(hzMsg);
 
-                    CleanupResult clean = ProcessManager.CleanBackgroundApps(_config);
-                    notes.Add(string.Format("{0} süreç kapatıldı (~{1:0} MB)", clean.ClosedCount, clean.FreedApproxMB));
+                    CleanupResult clean = ProcessManager.CleanBackgroundApps(_config, _sessionPath, _logPath);
+                    notes.Add(string.Format("{0} süreç kapatıldı ({1} app kaydedildi)",
+                        clean.ClosedCount, clean.LoggedForRelaunchCount));
 
                     GpuManager.SetServicesRunning(_config.ServicesToPauseOnBattery, false);
 
@@ -620,7 +674,7 @@ namespace KatanaPowerToggle
                 }
 
                 string summary = string.Join("  •  ", notes.ToArray());
-                TelemetrySnapshot snap = PowerTelemetry.Read(_config.GpuInstanceId);
+                TelemetrySnapshot snap = PowerTelemetry.Read(_config.GpuInstanceId, _sessionPath);
 
                 BeginInvoke((MethodInvoker)delegate
                 {
@@ -639,8 +693,8 @@ namespace KatanaPowerToggle
             _config = ConfigManager.LoadOrCreate(_configPath);
             string gpuLabel = GpuManager.GetGpuShortName(_config.GpuInstanceId);
             SetBusy(true, triggeredAutomatically
-                ? string.Format("Otomatik Şarj Modu: {0} Hz, {1} açılıyor, uygulamalar başlatılıyor...", _config.AcRefreshRate, gpuLabel)
-                : string.Format("Şarj modu uygulanıyor: {0} Hz, {1} açılıyor, uygulamalar başlatılıyor...", _config.AcRefreshRate, gpuLabel));
+                ? string.Format("Otomatik Şarj Modu: {0} Hz, {1} açılıyor, kapanan uygulamalar geri başlatılıyor...", _config.AcRefreshRate, gpuLabel)
+                : string.Format("Şarj modu uygulanıyor: {0} Hz, {1} açılıyor, kapanan uygulamalar geri başlatılıyor...", _config.AcRefreshRate, gpuLabel));
 
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
@@ -658,8 +712,17 @@ namespace KatanaPowerToggle
                     DisplayManager.SetRefreshRate(_config.AcRefreshRate, out hzMsg);
                     notes.Add(hzMsg);
 
-                    RelaunchResult relaunch = ProcessManager.RelaunchAppsUnelevated(_config);
-                    notes.Add(string.Format("{0} uygulama başlatıldı", relaunch.LaunchedCount));
+                    RelaunchResult relaunch = ProcessManager.RelaunchFromSessionAndConfig(_config, _sessionPath, _logPath);
+                    if (relaunch.LaunchedNames.Count > 0)
+                    {
+                        string preview = string.Join(", ", relaunch.LaunchedNames.ToArray());
+                        if (preview.Length > 42) preview = preview.Substring(0, 39) + "...";
+                        notes.Add(string.Format("{0} app geri açıldı ({1})", relaunch.LaunchedCount, preview));
+                    }
+                    else
+                    {
+                        notes.Add("0 app açıldı");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -667,7 +730,7 @@ namespace KatanaPowerToggle
                 }
 
                 string summary = string.Join("  •  ", notes.ToArray());
-                TelemetrySnapshot snap = PowerTelemetry.Read(_config.GpuInstanceId);
+                TelemetrySnapshot snap = PowerTelemetry.Read(_config.GpuInstanceId, _sessionPath);
 
                 BeginInvoke((MethodInvoker)delegate
                 {
@@ -681,7 +744,7 @@ namespace KatanaPowerToggle
         {
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
-                TelemetrySnapshot snap = PowerTelemetry.Read(_config.GpuInstanceId);
+                TelemetrySnapshot snap = PowerTelemetry.Read(_config.GpuInstanceId, _sessionPath);
                 try
                 {
                     if (!IsDisposed && IsHandleCreated)
@@ -707,7 +770,45 @@ namespace KatanaPowerToggle
             if (snap == null) return;
 
             _valBattery.Text = string.Format("%{0}", snap.ChargePct);
-            _valWatts.Text = snap.PowerWatts > 0 ? string.Format("{0:0.0} W", snap.PowerWatts) : "0.0 W";
+            _valBattery.ForeColor = (!snap.PowerOnline && snap.ChargePct <= 15) ? AccentWarnRed : TextPrimary;
+
+            if (snap.VoltageMv > 0)
+            {
+                _valVoltage.Text = string.Format("{0:0.00} V", snap.VoltageVolts);
+                _valVoltage.ForeColor = (!snap.PowerOnline && snap.VoltageMv < 13500) ? AccentWarnRed : TextPrimary;
+            }
+            else
+            {
+                _valVoltage.Text = "-- V";
+                _valVoltage.ForeColor = TextMuted;
+            }
+
+            if (snap.PowerOnline && snap.Charging && snap.PowerWatts > 0)
+            {
+                _valWatts.Text = string.Format("↑ {0:0.0} W", snap.PowerWatts);
+                _valWatts.ForeColor = AccentAc;
+            }
+            else if (!snap.PowerOnline && snap.PowerWatts > 0)
+            {
+                _valWatts.Text = string.Format("↓ {0:0.0} W", snap.PowerWatts);
+                _valWatts.ForeColor = AccentBattery;
+            }
+            else
+            {
+                _valWatts.Text = "0,0 W";
+                _valWatts.ForeColor = TextPrimary;
+            }
+
+            if (snap.FullChargeMWh > 0)
+            {
+                _valCapacity.Text = string.Format("{0:0.0}/{1:0.0}Wh",
+                    snap.RemainingMWh / 1000.0, snap.FullChargeMWh / 1000.0);
+            }
+            else
+            {
+                _valCapacity.Text = "-- Wh";
+            }
+
             _valHz.Text = snap.RefreshRateHz > 0 ? string.Format("{0} Hz", snap.RefreshRateHz) : "-- Hz";
             _valGpu.Text = snap.GpuStatus != null ? snap.GpuStatus.DisplayText : "--";
 
@@ -724,6 +825,31 @@ namespace KatanaPowerToggle
                 _valGpu.ForeColor = TextPrimary;
             }
 
+            if (!snap.PowerOnline)
+            {
+                _hdrHealthOrTime.Text = "TAHMİNİ SÜRE";
+                _valHealthOrTime.Text = FormatRemainingTime(snap);
+            }
+            else
+            {
+                _hdrHealthOrTime.Text = "PİL SAĞLIĞI";
+                if (snap.HealthPct > 0)
+                {
+                    _valHealthOrTime.Text = string.Format("%{0:0.0}", snap.HealthPct);
+                }
+                else if (snap.FullChargeMWh > 0)
+                {
+                    _valHealthOrTime.Text = string.Format("{0:0.0} Wh", snap.FullChargeMWh / 1000.0);
+                }
+                else
+                {
+                    _valHealthOrTime.Text = "--";
+                }
+            }
+
+            _valQueuedApps.Text = string.Format("{0} beklemede", snap.PendingRelaunchCount);
+            _valQueuedApps.ForeColor = snap.PendingRelaunchCount > 0 ? AccentBattery : TextMuted;
+
             if (snap.PowerOnline)
             {
                 _lblPowerBadge.Text = snap.Charging ? "PRİZDE (ŞARJ)" : "PRİZDE";
@@ -738,11 +864,28 @@ namespace KatanaPowerToggle
             if (_notifyIcon != null)
             {
                 string trayText = string.Format(
-                    "Katana Power Toggle • %{0} • {1:0.0}W • {2}Hz",
-                    snap.ChargePct, snap.PowerWatts, snap.RefreshRateHz);
+                    "Katana • %{0} • {1:0.00}V • {2:0.0}W • {3}Hz",
+                    snap.ChargePct, snap.VoltageVolts, snap.PowerWatts, snap.RefreshRateHz);
                 if (trayText.Length > 63) trayText = trayText.Substring(0, 63);
                 _notifyIcon.Text = trayText;
             }
+        }
+
+        private static string FormatRemainingTime(TelemetrySnapshot snap)
+        {
+            int mins = snap.EstimatedRunTimeMin;
+            if (mins <= 0 && snap.RemainingMWh > 0 && snap.PowerWatts > 0.5)
+            {
+                mins = (int)Math.Round(((snap.RemainingMWh / 1000.0) / snap.PowerWatts) * 60.0);
+            }
+            if (mins <= 0) return "--";
+            int hrs = mins / 60;
+            int rem = mins % 60;
+            if (hrs > 0)
+            {
+                return string.Format("~{0}s {1}dk", hrs, rem);
+            }
+            return string.Format("~{0} dk", rem);
         }
 
         protected override void OnFormClosed(FormClosedEventArgs e)

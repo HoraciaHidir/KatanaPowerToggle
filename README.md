@@ -26,17 +26,18 @@
 flowchart LR
     UI["MainForm / System Tray / AutoSwitchCoordinator"] --> Display["DisplayManager (Win32 EnumDisplaySettings / ChangeDisplaySettingsEx)"]
     UI --> GPU["GpuManager (cfgmgr32.dll + pnputil.exe + Windows Services)"]
-    UI --> Proc["ProcessManager (WMI Process Tree + Shell Token Duplication)"]
-    UI --> Tel["PowerTelemetry (WMI BatteryStatus + D0/D3/Disabled State)"]
+    UI --> Proc["ProcessManager (WMI Process Tree + Explorer COM ShellExecute + UWP AUMID)"]
+    Proc --> Sess["SessionStore (closed_apps_session.json + katana_power.log)"]
+    UI --> Tel["PowerTelemetry (WMI BatteryStatus / Voltage + D0/D3/Disabled State)"]
 ```
 
 ---
 
 ## Features
 
-- **Two-Button Mode Switcher:**
-  - **ŞARJ ALETİ YOK (Battery Mode):** Switches display refresh rate to the configured battery rate (default `60 Hz`), disables the NVIDIA dGPU via Device Manager (`pnputil`), pauses auto-respawning helper services (`NvContainerLocalSystem`, `MSI_Companion_Service`), and closes heavy background apps.
-  - **ŞARJ ALETİ VAR (AC Mode):** Restores display refresh rate to the configured AC rate (default `144 Hz`), re-enables the NVIDIA dGPU, restarts paused services, and relaunches configured user apps **unelevated** (standard desktop token via Explorer shell token duplication).
+- **Two-Button Mode Switcher & Session Relaunch:**
+  - **ŞARJ ALETİ YOK (Battery Mode):** Switches display refresh rate to the configured battery rate (default `60 Hz`), disables the NVIDIA dGPU via Device Manager (`pnputil`), pauses auto-respawning helper services (`NvContainerLocalSystem`, `MSI_Companion_Service`), records closed user apps to `closed_apps_session.json` + `katana_power.log`, and closes heavy background apps (attempting graceful window close for Chrome first).
+  - **ŞARJ ALETİ VAR (AC Mode):** Restores display refresh rate to the configured AC rate (default `144 Hz`), re-enables the NVIDIA dGPU, restarts paused services, and relaunches all logged closed apps (plus any configured defaults) **unelevated** via Explorer COM (`IShellDispatch2.ShellExecute`), including Microsoft Store/UWP apps resolved via `GetApplicationUserModelId` (`shell:AppsFolder\<AUMID>`).
 - **Dynamic Hardware Detection:** Auto-detects your NVIDIA discrete GPU (`PCI\VEN_10DE*`) and displays its live short model label alongside your configured `BatteryRefreshRate` / `AcRefreshRate`.
 - **Optional Auto Mode (`Otomatik Mod`):**
   - Toggleable switch at the top of the window and in the System Tray menu (`NotifyIcon`).
@@ -44,8 +45,8 @@ flowchart LR
   - Persists preference in `config.json`.
 - **Brightness Untouched:** Never modifies screen brightness (`WmiMonitorBrightness`).
 - **Process Tree Protection:** Protects configured critical processes (`ProtectedProcesses`) and the full descendant process tree of protected ancestors (`ProtectedAncestors`, such as IDE/agent processes and their child language servers).
-- **Non-Waking GPU & Live Telemetry:** Reads live battery %, Watt draw, refresh rate, and dGPU power state (`D0` / `D3` / `Disabled`) directly via `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) and WMI without waking the NVIDIA GPU via `nvidia-smi`.
-- **Zero External Dependencies:** Pure GDI+ `.NET Framework 4.x` WinForms (~215 KB standalone `.exe`, ~10–15 MB RAM, zero GPU acceleration overhead).
+- **Non-Waking GPU & 2-Row Live Telemetry:** Reads live battery %, **voltage (`V`)**, Watt draw (`↑/↓ W`), remaining/full capacity (`Wh`), battery health / estimated remaining time, refresh rate, queued relaunch app count, and dGPU power state (`D0` / `D3` / `Disabled`) directly via `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) and WMI without waking the NVIDIA GPU via `nvidia-smi`.
+- **Zero External Dependencies:** Pure GDI+ `.NET Framework 4.x` WinForms (~232 KB standalone `.exe`, ~10–15 MB RAM, zero GPU acceleration overhead).
 
 ---
 
@@ -85,8 +86,9 @@ On first launch, `KatanaPowerToggle.exe` creates `config.json` next to the execu
 | `GpuInstanceId` | Leave `""` to auto-detect the first NVIDIA `PCI\VEN_10DE*` display adapter, or specify an explicit PnP Instance ID. |
 | `ServicesToPauseOnBattery` | Windows services to stop on battery and restart on AC. |
 | `KillProcesses` & `KillPythonScriptsMatching` | Background apps and Python script command-line patterns to stop on battery. |
+| `SkipAutoRelaunchProcesses` | Helper/service-respawned processes excluded from `closed_apps_session.json` auto-relaunch. |
 | `ProtectedProcesses` & `ProtectedAncestors` | Processes (and full descendant trees) that will never be terminated. |
-| `AppsToRelaunchOnAc` | Applications to relaunch unelevated when switching back to AC mode. |
+| `AppsToRelaunchOnAc` | Additional applications to always ensure are running when switching back to AC mode (merged with `closed_apps_session.json`). |
 
 ---
 

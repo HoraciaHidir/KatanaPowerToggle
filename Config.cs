@@ -34,6 +34,7 @@ namespace KatanaPowerToggle
         public List<string> ServicesToPauseOnBattery { get; set; }
         public List<string> KillProcesses { get; set; }
         public List<string> KillPythonScriptsMatching { get; set; }
+        public List<string> SkipAutoRelaunchProcesses { get; set; }
         public List<string> ProtectedProcesses { get; set; }
         public List<string> ProtectedAncestors { get; set; }
         public List<RelaunchAppEntry> AppsToRelaunchOnAc { get; set; }
@@ -48,6 +49,7 @@ namespace KatanaPowerToggle
             ServicesToPauseOnBattery = new List<string>();
             KillProcesses = new List<string>();
             KillPythonScriptsMatching = new List<string>();
+            SkipAutoRelaunchProcesses = null;
             ProtectedProcesses = new List<string>();
             ProtectedAncestors = new List<string>();
             AppsToRelaunchOnAc = new List<RelaunchAppEntry>();
@@ -105,6 +107,8 @@ namespace KatanaPowerToggle
 
             cfg.KillPythonScriptsMatching = new List<string>();
 
+            cfg.SkipAutoRelaunchProcesses = CreateDefaultSkipAutoRelaunch();
+
             cfg.ProtectedProcesses = new List<string>
             {
                 "Antigravity",
@@ -150,6 +154,30 @@ namespace KatanaPowerToggle
             };
 
             return cfg;
+        }
+
+        public static List<string> CreateDefaultSkipAutoRelaunch()
+        {
+            return new List<string>
+            {
+                "Lively.Watchdog",
+                "mpv",
+                "steamwebhelper",
+                "NVIDIA Overlay",
+                "nvsphelper64",
+                "MSI_TraceFPS",
+                "MSI_GamebarTool",
+                "MSI_LAN_Manager_Tool",
+                "GeminiCrashpadHandler",
+                "sldBgDwld",
+                "sldworks_fs",
+                "EPPCCMON",
+                "DSATray",
+                "CrossDeviceService",
+                "CrossDeviceResume",
+                "PhoneExperienceHost",
+                "IntelGraphicsSoftware.Overlay"
+            };
         }
     }
 
@@ -204,6 +232,7 @@ namespace KatanaPowerToggle
             if (cfg.ServicesToPauseOnBattery == null) cfg.ServicesToPauseOnBattery = new List<string>();
             if (cfg.KillProcesses == null) cfg.KillProcesses = new List<string>();
             if (cfg.KillPythonScriptsMatching == null) cfg.KillPythonScriptsMatching = new List<string>();
+            if (cfg.SkipAutoRelaunchProcesses == null) cfg.SkipAutoRelaunchProcesses = AppConfig.CreateDefaultSkipAutoRelaunch();
             if (cfg.ProtectedProcesses == null) cfg.ProtectedProcesses = new List<string>();
             if (cfg.ProtectedAncestors == null) cfg.ProtectedAncestors = new List<string>();
             if (cfg.AppsToRelaunchOnAc == null) cfg.AppsToRelaunchOnAc = new List<RelaunchAppEntry>();
@@ -246,7 +275,7 @@ namespace KatanaPowerToggle
             return (backslashes % 2) == 1;
         }
 
-        private static string PrettyPrintJson(string json)
+        public static string PrettyPrintJson(string json)
         {
             StringBuilder sb = new StringBuilder();
             bool inQuotes = false;

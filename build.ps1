@@ -47,6 +47,7 @@ $appSources = @(
     (Join-Path $root 'Program.cs'),
     (Join-Path $root 'MainForm.cs'),
     (Join-Path $root 'Config.cs'),
+    (Join-Path $root 'SessionStore.cs'),
     (Join-Path $root 'AutoSwitchPolicy.cs'),
     (Join-Path $root 'DisplayManager.cs'),
     (Join-Path $root 'GpuManager.cs'),
@@ -85,6 +86,7 @@ $testExe = Join-Path $root 'tests\SelfTest.exe'
 $testSources = @(
     (Join-Path $root 'tests\SelfTest.cs'),
     (Join-Path $root 'Config.cs'),
+    (Join-Path $root 'SessionStore.cs'),
     (Join-Path $root 'AutoSwitchPolicy.cs'),
     (Join-Path $root 'DisplayManager.cs'),
     (Join-Path $root 'GpuManager.cs'),

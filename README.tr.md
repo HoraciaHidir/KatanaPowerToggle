@@ -26,25 +26,27 @@
 flowchart LR
     UI["MainForm / System Tray / AutoSwitchCoordinator"] --> Display["DisplayManager (Win32 EnumDisplaySettings / ChangeDisplaySettingsEx)"]
     UI --> GPU["GpuManager (cfgmgr32.dll + pnputil.exe + Windows Servisleri)"]
-    UI --> Proc["ProcessManager (WMI Süreç Ağacı + Shell Token Çoğaltma)"]
-    UI --> Tel["PowerTelemetry (WMI BatteryStatus + D0/D3/Devre Dışı Okuma)"]
+    UI --> Proc["ProcessManager (WMI Süreç Ağacı + Explorer COM ShellExecute + UWP AUMID)"]
+    Proc --> Sess["SessionStore (closed_apps_session.json + katana_power.log)"]
+    UI --> Tel["PowerTelemetry (WMI BatteryStatus / Voltaj + D0/D3/Devre Dışı Okuma)"]
 ```
 
 ---
 
 ## Öne Çıkan Özellikler
 
-- **İki Tuşlu Güç Modu Geçişi:**
-  - **ŞARJ ALETİ YOK (Pil Modu):** Ekran yenileme hızını yapılandırılan pil Hz değerine (varsayılan `60 Hz`) düşürür, NVIDIA harici GPU'yu Aygıt Yöneticisi (`pnputil`) üzerinden devre dışı bırakır, otomatik yeniden başlayan yardımcı servisleri (`NvContainerLocalSystem`, `MSI_Companion_Service`) duraklatır ve arka plandaki ağır uygulamaları temizler.
-  - **ŞARJ ALETİ VAR (Priz Modu):** Ekran yenileme hızını yapılandırılan priz Hz değerine (varsayılan `144 Hz`) geri getirir, NVIDIA harici GPU'yu etkinleştirir, durdurulan servisleri başlatır ve yapılandırılan kullanıcı uygulamalarını **yükseltilmemiş (unelevated)** standart masaüstü token'ı ile yeniden açar.
+- **İki Tuşlu Güç Modu Geçişi & Kapananları Geri Açma:**
+  - **ŞARJ ALETİ YOK (Pil Modu):** Ekran yenileme hızını yapılandırılan pil Hz değerine (varsayılan `60 Hz`) düşürür, NVIDIA harici GPU'yu Aygıt Yöneticisi (`pnputil`) üzerinden devre dışı bırakır, otomatik yeniden başlayan yardımcı servisleri (`NvContainerLocalSystem`, `MSI_Companion_Service`) duraklatır, kapatılan kullanıcı uygulamalarını `closed_apps_session.json` + `katana_power.log` dosyalarına kaydedip arka plandaki ağır uygulamaları temizler (Chrome sekmelerini korumak için önce nazik pencere kapatma dener).
+  - **ŞARJ ALETİ VAR (Priz Modu):** Ekran yenileme hızını yapılandırılan priz Hz değerine (varsayılan `144 Hz`) geri getirir, NVIDIA harici GPU'yu etkinleştirir, durdurulan servisleri başlatır ve pil modunda kapatılan tüm uygulamaları (artı yapılandırılan varsayılanları) Explorer COM (`IShellDispatch2.ShellExecute`) üzerinden **yükseltilmemiş (unelevated)** standart masaüstü yetkisiyle geri açar (`GetApplicationUserModelId` ile çözülen Microsoft Store/UWP uygulamaları dahil).
+- **Dinamik Donanım Algılama:** NVIDIA harici GPU'yu (`PCI\VEN_10DE*`) otomatik algılar ve kısa model adını canlı olarak arayüzde gösterir.
 - **İsteğe Bağlı Otomatik Mod (`Otomatik Mod`):**
   - Pencerenin üst kısmından veya Sistem Tepsisi (`NotifyIcon`) menüsünden açılıp kapatılabilir.
   - Priz takma/çıkarma olaylarını (`SystemEvents.PowerModeChanged` + WMI yoklama) **2 saniyelik debounce** ile izler; anlık kablo temassızlıklarını yoksayar.
   - Tercihi `config.json` içine kalıcı olarak kaydeder.
 - **Parlaklığa Dokunmaz:** `WmiMonitorBrightness` ayarını hiçbir zaman değiştirmez.
 - **Süreç Ağacı Koruması:** Tanımlı kritik süreçleri (`ProtectedProcesses`) ve korunan ata süreçlerin (`ProtectedAncestors`) tüm alt süreç ağacını (ör. IDE/ajan süreçleri ve alt dil sunucuları) sonlandırmadan korur.
-- **GPU Uyandırmayan Canlı Telemetri:** `nvidia-smi` ile GPU'yu uyandırmak yerine doğrudan `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) ve WMI üzerinden pil yüzdesi, Watt tüketimi, Hz ve GPU güç durumunu (`D0` / `D3` / `Devre Dışı`) okur.
-- **Sıfır Harici Bağımlılık:** Saf GDI+ `.NET Framework 4.x` WinForms (~215 KB tek `.exe`, ~10–15 MB RAM, sıfır GPU hızlandırma yükü).
+- **GPU Uyandırmayan 2 Satırlı Canlı Telemetri:** `nvidia-smi` ile GPU'yu uyandırmak yerine doğrudan `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) ve WMI üzerinden pil yüzdesi, **canlı pil voltajı (`V`)**, güç (`↑/↓ W`), kalan/tam kapasite (`Wh`), tahmini süre / pil sağlığı, Hz, bekleyen uygulama sayısı ve GPU güç durumunu (`D0` / `D3` / `Devre Dışı`) gösterir.
+- **Sıfır Harici Bağımlılık:** Saf GDI+ `.NET Framework 4.x` WinForms (~232 KB tek `.exe`, ~10–15 MB RAM, sıfır GPU hızlandırma yükü).
 
 ---
 
@@ -84,8 +86,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `GpuInstanceId` | İlk NVIDIA `PCI\VEN_10DE*` ekran bağdaştırıcısını otomatik bulması için `""` bırakın veya özel PnP Instance ID girin. |
 | `ServicesToPauseOnBattery` | Pil modunda duraklatılıp prizde yeniden başlatılacak Windows servis adları. |
 | `KillProcesses` & `KillPythonScriptsMatching` | Pil modunda kapatılacak arka plan uygulamaları ve komut satırına göre eşleşen Python betikleri. |
+| `SkipAutoRelaunchProcesses` | Servislerce otomatik açılan ve `closed_apps_session.json` geri açma listesine eklenmeyecek yardımcı süreçler. |
 | `ProtectedProcesses` & `ProtectedAncestors` | Kendisi ve tüm alt süreçleri hiçbir zaman kapatılmayacak süreçler. |
-| `AppsToRelaunchOnAc` | Priz moduna dönüldüğünde standart kullanıcı yetkisiyle yeniden başlatılacak uygulamalar. |
+| `AppsToRelaunchOnAc` | Priz moduna dönüldüğünde `closed_apps_session.json` ile birleştirilerek her zaman açılması istenecek ek uygulamalar. |
 
 ---
 

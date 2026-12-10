@@ -42,6 +42,25 @@
     "EPPCCMON"
   ],
   "KillPythonScriptsMatching": [],
+  "SkipAutoRelaunchProcesses": [
+    "Lively.Watchdog",
+    "mpv",
+    "steamwebhelper",
+    "NVIDIA Overlay",
+    "nvsphelper64",
+    "MSI_TraceFPS",
+    "MSI_GamebarTool",
+    "MSI_LAN_Manager_Tool",
+    "GeminiCrashpadHandler",
+    "sldBgDwld",
+    "sldworks_fs",
+    "EPPCCMON",
+    "DSATray",
+    "CrossDeviceService",
+    "CrossDeviceResume",
+    "PhoneExperienceHost",
+    "IntelGraphicsSoftware.Overlay"
+  ],
   "ProtectedProcesses": [
     "Antigravity",
     "language_server",
