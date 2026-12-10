@@ -1,0 +1,9 @@
+# Local user configuration (contains personal paths/preferences)
+config.json
+
+# Build artifacts and executables
+*.exe
+*.pdb
+*.user
+*.suo
+.vs/
