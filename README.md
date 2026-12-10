@@ -46,7 +46,7 @@ flowchart LR
 - **Brightness Untouched:** Never modifies screen brightness (`WmiMonitorBrightness`).
 - **Process Tree Protection:** Protects configured critical processes (`ProtectedProcesses`) and the full descendant process tree of protected ancestors (`ProtectedAncestors`, such as IDE/agent processes and their child language servers).
 - **Non-Waking GPU & 2-Row Live Telemetry:** Reads live battery %, **voltage (`V`)**, Watt draw (`↑/↓ W`), remaining/full capacity (`Wh`), battery health / estimated remaining time, refresh rate, queued relaunch app count, and dGPU power state (`D0` / `D3` / `Disabled`) directly via `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) and WMI without waking the NVIDIA GPU via `nvidia-smi`.
-- **Zero External Dependencies:** Pure GDI+ `.NET Framework 4.x` WinForms (~232 KB standalone `.exe`, ~10–15 MB RAM, zero GPU acceleration overhead).
+- **Zero External Dependencies:** Pure GDI+ `.NET Framework 4.x` WinForms (~233 KB standalone `.exe`, ~10–15 MB RAM, zero GPU acceleration overhead).
 
 ---
 
@@ -89,6 +89,36 @@ On first launch, `KatanaPowerToggle.exe` creates `config.json` next to the execu
 | `SkipAutoRelaunchProcesses` | Helper/service-respawned processes excluded from `closed_apps_session.json` auto-relaunch. |
 | `ProtectedProcesses` & `ProtectedAncestors` | Processes (and full descendant trees) that will never be terminated. |
 | `AppsToRelaunchOnAc` | Additional applications to always ensure are running when switching back to AC mode (merged with `closed_apps_session.json`). |
+
+### Runtime Local Files (Gitignored)
+When running, `KatanaPowerToggle.exe` writes only local state next to the executable:
+- `config.json` — active user settings (auto-created on first run)
+- `closed_apps_session.json` — queue of apps closed in Battery mode awaiting AC relaunch
+- `katana_power.log` — local session/cleanup/relaunch log
+
+---
+
+## Project Structure
+
+```text
+KatanaPowerToggle/
+├── .github/                  # Issue & PR templates
+├── assets/                   # Embedded logo PNG & multi-resolution app ICO
+├── scripts/make-icon.ps1     # Generator for assets/logo.png & assets/app.ico
+├── tests/SelfTest.cs         # Automated unit & portability verification suite
+├── AutoSwitchPolicy.cs       # Debounced AC/Battery state transition coordinator
+├── Config.cs                 # JSON config loader, pretty-printer & safety defaults
+├── DisplayManager.cs         # Win32 EnumDisplaySettings / ChangeDisplaySettingsEx
+├── GpuManager.cs             # Non-waking cfgmgr32 power-state reader & pnputil wrapper
+├── MainForm.cs               # WinForms dashboard UI, system tray & live telemetry timer
+├── PowerTelemetry.cs         # WMI battery, voltage, watt draw & GPU snapshot reader
+├── ProcessManager.cs         # Protected process tree planner, UWP AUMID & unelevated relaunch
+├── Program.cs                # STA entry point & single-instance mutex
+├── SessionStore.cs           # Closed-app session JSON store & action logger
+├── app.manifest              # UAC requireAdministrator manifest
+├── build.ps1                 # Zero-dependency .NET 4.x compiler script (/warnaserror+)
+└── config.example.json       # Sample configuration template
+```
 
 ---
 

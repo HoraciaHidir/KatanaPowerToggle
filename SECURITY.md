@@ -5,8 +5,11 @@
 `KatanaPowerToggle` runs strictly locally on Windows with zero network connections or telemetry:
 
 - **Elevation (`requireAdministrator`):** Required by `app.manifest` solely to invoke `C:\Windows\System32\pnputil.exe` (`/enable-device`, `/disable-device`) and start/stop configured Windows services (`ServiceController`).
-- **Unelevated App Relaunch:** When returning to AC mode, `ProcessManager.RelaunchAppsUnelevated` duplicates the desktop shell (`explorer.exe`) primary token via `CreateProcessWithTokenW` so user applications (`AppsToRelaunchOnAc`) do **not** inherit administrator privileges.
-- **Configuration Safety:** `config.json` is gitignored and `ConfigManager.EnsureSafetyDefaults` enforces protection for critical system/IDE processes.
+- **Unelevated App Relaunch (`ProcessManager.RelaunchFromSessionAndConfig` / `StartUnelevated`):** When returning to AC mode, user applications from `closed_apps_session.json` and `AppsToRelaunchOnAc` are relaunched without administrator privileges using a multi-step unelevated chain:
+  1. **Primary (`StartViaExplorerCom`):** Invokes the interactive desktop shell's `IShellDispatch2.ShellExecute` via Explorer COM (`explorer.exe`).
+  2. **Secondary (`explorer.exe` / `StartViaShellToken`):** Falls back to `explorer.exe "<path>"` (for UWP `shell:AppsFolder\<AUMID>` or argument-free executables) and desktop shell primary token duplication (`CreateProcessWithTokenW`).
+  3. **Last-resort fallback:** Only if all three unelevated paths fail for a standard non-UWP desktop executable does `Process.Start` run directly.
+- **Configuration & Runtime Safety:** `config.json`, `closed_apps_session.json`, and `katana_power.log` stay strictly local and are gitignored; `ConfigManager.EnsureSafetyDefaults` enforces protection for critical system/IDE processes.
 
 ## Reporting a Vulnerability
 

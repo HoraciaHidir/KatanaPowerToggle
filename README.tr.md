@@ -46,7 +46,7 @@ flowchart LR
 - **Parlaklığa Dokunmaz:** `WmiMonitorBrightness` ayarını hiçbir zaman değiştirmez.
 - **Süreç Ağacı Koruması:** Tanımlı kritik süreçleri (`ProtectedProcesses`) ve korunan ata süreçlerin (`ProtectedAncestors`) tüm alt süreç ağacını (ör. IDE/ajan süreçleri ve alt dil sunucuları) sonlandırmadan korur.
 - **GPU Uyandırmayan 2 Satırlı Canlı Telemetri:** `nvidia-smi` ile GPU'yu uyandırmak yerine doğrudan `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) ve WMI üzerinden pil yüzdesi, **canlı pil voltajı (`V`)**, güç (`↑/↓ W`), kalan/tam kapasite (`Wh`), tahmini süre / pil sağlığı, Hz, bekleyen uygulama sayısı ve GPU güç durumunu (`D0` / `D3` / `Devre Dışı`) gösterir.
-- **Sıfır Harici Bağımlılık:** Saf GDI+ `.NET Framework 4.x` WinForms (~232 KB tek `.exe`, ~10–15 MB RAM, sıfır GPU hızlandırma yükü).
+- **Sıfır Harici Bağımlılık:** Saf GDI+ `.NET Framework 4.x` WinForms (~233 KB tek `.exe`, ~10–15 MB RAM, sıfır GPU hızlandırma yükü).
 
 ---
 
@@ -89,6 +89,36 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 | `SkipAutoRelaunchProcesses` | Servislerce otomatik açılan ve `closed_apps_session.json` geri açma listesine eklenmeyecek yardımcı süreçler. |
 | `ProtectedProcesses` & `ProtectedAncestors` | Kendisi ve tüm alt süreçleri hiçbir zaman kapatılmayacak süreçler. |
 | `AppsToRelaunchOnAc` | Priz moduna dönüldüğünde `closed_apps_session.json` ile birleştirilerek her zaman açılması istenecek ek uygulamalar. |
+
+### Çalışma Zamanı Yerel Dosyaları (Git Tarafından Yoksayılır)
+Çalışırken `KatanaPowerToggle.exe` kendi yanında yalnızca şu yerel durum dosyalarını tutar:
+- `config.json` — aktif kullanıcı ayarları (ilk açılışta oluşturulur)
+- `closed_apps_session.json` — Pil modunda kapatılıp Priz modunda yeniden açılacak uygulama kuyruğu
+- `katana_power.log` — yerel oturum, temizleme ve geri açma günlüğü
+
+---
+
+## Proje Dizin Yapısı
+
+```text
+KatanaPowerToggle/
+├── .github/                  # Issue ve PR şablonları
+├── assets/                   # Gömülü PNG logo ve çok çözünürlüklü app.ico
+├── scripts/make-icon.ps1     # assets/logo.png ve assets/app.ico üretici betik
+├── tests/SelfTest.cs         # Otomatik birim ve taşınabilirlik doğrulama testleri
+├── AutoSwitchPolicy.cs       # Debounce destekli Priz/Pil otomatik geçiş koordinatörü
+├── Config.cs                 # JSON ayar yükleyici, biçimlendirici ve güvenlik varsayılanları
+├── DisplayManager.cs         # Win32 EnumDisplaySettings / ChangeDisplaySettingsEx
+├── GpuManager.cs             # GPU uyandırmayan cfgmgr32 güç durumu okuyucu ve pnputil sarmalayıcı
+├── MainForm.cs               # WinForms ana pencere, sistem tepsisi ve canlı telemetri
+├── PowerTelemetry.cs         # WMI pil, voltaj, watt tüketimi ve GPU durum okuyucusu
+├── ProcessManager.cs         # Korunan süreç ağacı planlayıcısı, UWP AUMID ve yükseltilmemiş geri açma
+├── Program.cs                # STA giriş noktası ve tek örnek (single-instance) mutex
+├── SessionStore.cs           # Kapatılan uygulama oturum deposu ve eylem günlüğü
+├── app.manifest              # UAC requireAdministrator bildirimi
+├── build.ps1                 # Sıfır bağımlılıklı .NET 4.x derleme betiği (/warnaserror+)
+└── config.example.json       # Örnek yapılandırma şablonu
+```
 
 ---
 
