@@ -1,0 +1,99 @@
+🇬🇧 [English](README.md) | 🇹🇷 **Türkçe**
+
+<p align="center">
+  <img src="assets/logo.png" width="96" alt="Katana Power Toggle Logosu" />
+</p>
+
+<h1 align="center">Katana Power Toggle</h1>
+
+<p align="center">
+  NVIDIA Optimus destekli Windows oyun dizüstü bilgisayarları için (MSI Katana GF66 üzerinde geliştirilip test edilmiştir) ekran parlaklığına hiç dokunmadan Pil ve Priz güç modları arasında temiz geçiş sağlayan hafif, sıfır bağımlılıklı yardımcı program.
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT Lisansı" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/.NET%20Framework-4.x-512BD4?logo=dotnet&logoColor=white" alt=".NET Framework 4.x" />
+  <img src="https://img.shields.io/badge/Dependencies-Zero-success" alt="Sıfır Bağımlılık" />
+  <img src="https://img.shields.io/badge/Tests-SelfTest%20Passing-brightgreen" alt="SelfTest" />
+</p>
+
+---
+
+## Mimari
+
+```mermaid
+flowchart LR
+    UI["MainForm / System Tray / AutoSwitchCoordinator"] --> Display["DisplayManager (Win32 EnumDisplaySettings / ChangeDisplaySettingsEx)"]
+    UI --> GPU["GpuManager (cfgmgr32.dll + pnputil.exe + Windows Servisleri)"]
+    UI --> Proc["ProcessManager (WMI Süreç Ağacı + Shell Token Çoğaltma)"]
+    UI --> Tel["PowerTelemetry (WMI BatteryStatus + D0/D3/Devre Dışı Okuma)"]
+```
+
+---
+
+## Öne Çıkan Özellikler
+
+- **İki Tuşlu Güç Modu Geçişi:**
+  - **ŞARJ ALETİ YOK (Pil Modu):** Ekran yenileme hızını yapılandırılan pil Hz değerine (varsayılan `60 Hz`) düşürür, NVIDIA harici GPU'yu Aygıt Yöneticisi (`pnputil`) üzerinden devre dışı bırakır, otomatik yeniden başlayan yardımcı servisleri (`NvContainerLocalSystem`, `MSI_Companion_Service`) duraklatır ve arka plandaki ağır uygulamaları temizler.
+  - **ŞARJ ALETİ VAR (Priz Modu):** Ekran yenileme hızını yapılandırılan priz Hz değerine (varsayılan `144 Hz`) geri getirir, NVIDIA harici GPU'yu etkinleştirir, durdurulan servisleri başlatır ve yapılandırılan kullanıcı uygulamalarını **yükseltilmemiş (unelevated)** standart masaüstü token'ı ile yeniden açar.
+- **İsteğe Bağlı Otomatik Mod (`Otomatik Mod`):**
+  - Pencerenin üst kısmından veya Sistem Tepsisi (`NotifyIcon`) menüsünden açılıp kapatılabilir.
+  - Priz takma/çıkarma olaylarını (`SystemEvents.PowerModeChanged` + WMI yoklama) **2 saniyelik debounce** ile izler; anlık kablo temassızlıklarını yoksayar.
+  - Tercihi `config.json` içine kalıcı olarak kaydeder.
+- **Parlaklığa Dokunmaz:** `WmiMonitorBrightness` ayarını hiçbir zaman değiştirmez.
+- **Süreç Ağacı Koruması:** Tanımlı kritik süreçleri (`ProtectedProcesses`) ve korunan ata süreçlerin (`ProtectedAncestors`) tüm alt süreç ağacını (ör. IDE/ajan süreçleri ve alt dil sunucuları) sonlandırmadan korur.
+- **GPU Uyandırmayan Canlı Telemetri:** `nvidia-smi` ile GPU'yu uyandırmak yerine doğrudan `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) ve WMI üzerinden pil yüzdesi, Watt tüketimi, Hz ve GPU güç durumunu (`D0` / `D3` / `Devre Dışı`) okur.
+- **Sıfır Harici Bağımlılık:** Saf GDI+ `.NET Framework 4.x` WinForms (~215 KB tek `.exe`, ~10–15 MB RAM, sıfır GPU hızlandırma yükü).
+
+---
+
+## Gereksinimler
+
+- **Windows 10 / 11 (x64)**
+- Windows ile hazır gelen **`.NET Framework 4.x`** (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`)
+- `pnputil` ve Windows servis kontrolü için standart UAC istemiyle **Yönetici (Administrator)** yetkisi (`app.manifest` → `requireAdministrator`)
+
+---
+
+## Derleme ve Test
+
+Repoyu klonladıktan sonra kök dizinde PowerShell üzerinden çalıştırın:
+
+```powershell
+# İsteğe bağlı: assets\logo.png ve çok boyutlu assets\app.ico dosyalarını yeniden üret
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\make-icon.ps1
+
+# KatanaPowerToggle.exe ve tests\SelfTest.exe dosyalarını derle
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+# Otomatik doğrulama test paketini çalıştır
+.\tests\SelfTest.exe
+```
+
+---
+
+## Yapılandırma (`config.json`)
+
+`KatanaPowerToggle.exe` ilk açılışta kendi yanında `config.json` dosyasını oluşturur (git tarafından yoksayılır). İsterseniz `config.example.json` dosyasını `config.json` olarak kopyalayıp özelleştirebilirsiniz:
+
+| Anahtar | Açıklama |
+| :--- | :--- |
+| `BatteryRefreshRate` / `AcRefreshRate` | Pil ve Priz modlarında hedeflenen ekran yenileme hızları (varsayılan `60` / `144`). |
+| `AutoSwitchEnabled` / `AutoSwitchDebounceSeconds` | Otomatik Mod açılış durumu ve priz değişim bekleme süresi (varsayılan `false` / `2` sn). |
+| `GpuInstanceId` | İlk NVIDIA `PCI\VEN_10DE*` ekran bağdaştırıcısını otomatik bulması için `""` bırakın veya özel PnP Instance ID girin. |
+| `ServicesToPauseOnBattery` | Pil modunda duraklatılıp prizde yeniden başlatılacak Windows servis adları. |
+| `KillProcesses` & `KillPythonScriptsMatching` | Pil modunda kapatılacak arka plan uygulamaları ve komut satırına göre eşleşen Python betikleri. |
+| `ProtectedProcesses` & `ProtectedAncestors` | Kendisi ve tüm alt süreçleri hiçbir zaman kapatılmayacak süreçler. |
+| `AppsToRelaunchOnAc` | Priz moduna dönüldüğünde standart kullanıcı yetkisiyle yeniden başlatılacak uygulamalar. |
+
+---
+
+## Katkı ve Güvenlik
+
+- Katkıda bulunmak ve yerel test kurallarını görmek için [CONTRIBUTING.md](CONTRIBUTING.md) dosyasına göz atabilirsiniz.
+- UAC yetki kapsamı ve güvenlik politikası için [SECURITY.md](SECURITY.md) dosyasını inceleyin.
+
+## Lisans
+
+Bu proje [MIT Lisansı](LICENSE) altında lisanslanmıştır.

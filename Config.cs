@@ -198,6 +198,8 @@ namespace KatanaPowerToggle
 
         private static void EnsureSafetyDefaults(AppConfig cfg)
         {
+            if (cfg.BatteryRefreshRate <= 0) cfg.BatteryRefreshRate = 60;
+            if (cfg.AcRefreshRate <= 0) cfg.AcRefreshRate = 144;
             if (cfg.AutoSwitchDebounceSeconds <= 0) cfg.AutoSwitchDebounceSeconds = 2;
             if (cfg.ServicesToPauseOnBattery == null) cfg.ServicesToPauseOnBattery = new List<string>();
             if (cfg.KillProcesses == null) cfg.KillProcesses = new List<string>();
@@ -234,6 +236,16 @@ namespace KatanaPowerToggle
             list.Add(value);
         }
 
+        private static bool IsQuoteEscaped(string json, int quoteIndex)
+        {
+            int backslashes = 0;
+            for (int j = quoteIndex - 1; j >= 0 && json[j] == '\\'; j--)
+            {
+                backslashes++;
+            }
+            return (backslashes % 2) == 1;
+        }
+
         private static string PrettyPrintJson(string json)
         {
             StringBuilder sb = new StringBuilder();
@@ -242,7 +254,7 @@ namespace KatanaPowerToggle
             for (int i = 0; i < json.Length; i++)
             {
                 char ch = json[i];
-                if (ch == '"' && (i == 0 || json[i - 1] != '\\'))
+                if (ch == '"' && !IsQuoteEscaped(json, i))
                 {
                     inQuotes = !inQuotes;
                     sb.Append(ch);

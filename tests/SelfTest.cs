@@ -94,12 +94,18 @@ namespace KatanaPowerToggle
                 AppConfig custom = AppConfig.CreateDefault();
                 custom.AutoSwitchEnabled = true;
                 custom.AutoSwitchDebounceSeconds = 3;
+                custom.BatteryRefreshRate = 0;
+                custom.AcRefreshRate = 0;
+                custom.AppsToRelaunchOnAc[0].Arguments = @"--dir C:\Test\";
                 custom.ProtectedProcesses.Clear();
                 ConfigManager.Save(tempPath, custom);
 
                 AppConfig reloaded = ConfigManager.LoadOrCreate(tempPath);
                 Assert(reloaded.AutoSwitchEnabled == true, "AutoSwitchEnabled should round-trip as true");
                 Assert(reloaded.AutoSwitchDebounceSeconds == 3, "AutoSwitchDebounceSeconds should round-trip as 3");
+                Assert(reloaded.BatteryRefreshRate == 60, "Zero BatteryRefreshRate should default to 60");
+                Assert(reloaded.AcRefreshRate == 144, "Zero AcRefreshRate should default to 144");
+                Assert(reloaded.AppsToRelaunchOnAc[0].Arguments == @"--dir C:\Test\", "Trailing backslash in Arguments must round-trip cleanly");
                 Assert(reloaded.ProtectedProcesses.Contains("Antigravity"), "Antigravity must always be re-injected as protected");
                 Assert(reloaded.ProtectedProcesses.Contains("language_server"), "language_server must always be re-injected as protected");
                 Assert(reloaded.ProtectedProcesses.Contains("Cloudflare WARP"), "Cloudflare WARP must always be re-injected as protected");
@@ -150,6 +156,22 @@ namespace KatanaPowerToggle
 
         private static void TestProtectedProcessTree()
         {
+            // 1. Deterministic synthetic tree test (portable across any Windows machine)
+            AppConfig synthCfg = AppConfig.CreateDefault();
+            List<ProcInfo> synthProcs = new List<ProcInfo>
+            {
+                new ProcInfo { Pid = 1000, ParentPid = 1, Name = "Antigravity.exe", BaseName = "Antigravity", CommandLine = "" },
+                new ProcInfo { Pid = 1001, ParentPid = 1000, Name = "node.exe", BaseName = "node", CommandLine = "" },
+                new ProcInfo { Pid = 1002, ParentPid = 1001, Name = "python.exe", BaseName = "python", CommandLine = "" },
+                new ProcInfo { Pid = 2000, ParentPid = 1, Name = "Spotify.exe", BaseName = "Spotify", CommandLine = "" }
+            };
+            HashSet<int> synthProtected = ProcessManager.BuildProtectedPidSet(synthCfg, synthProcs);
+            Assert(synthProtected.Contains(1000), "Protected ancestor PID must be protected");
+            Assert(synthProtected.Contains(1001), "Direct child of protected ancestor must be protected");
+            Assert(synthProtected.Contains(1002), "Grandchild of protected ancestor must be protected");
+            Assert(!synthProtected.Contains(2000), "Unrelated background app should not be marked protected");
+
+            // 2. Live process snapshot verification
             string appDir = Path.GetFullPath(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, ".."));
             AppConfig cfg = ConfigManager.LoadOrCreate(ConfigManager.GetConfigPath(appDir));
 
@@ -157,20 +179,16 @@ namespace KatanaPowerToggle
             Assert(allProcs.Count > 10, "Should enumerate running processes via WMI");
 
             CleanupPlan plan = ProcessManager.PlanBatteryCleanup(cfg);
-            bool foundAntigravity = false;
-            bool foundLanguageServer = false;
 
             for (int i = 0; i < allProcs.Count; i++)
             {
                 ProcInfo p = allProcs[i];
                 if (string.Equals(p.BaseName, "Antigravity", StringComparison.OrdinalIgnoreCase))
                 {
-                    foundAntigravity = true;
                     Assert(plan.ProtectedPids.Contains(p.Pid), "Antigravity PID must be protected: " + p.Pid);
                 }
                 if (string.Equals(p.BaseName, "language_server", StringComparison.OrdinalIgnoreCase))
                 {
-                    foundLanguageServer = true;
                     Assert(plan.ProtectedPids.Contains(p.Pid), "language_server PID must be protected: " + p.Pid);
                 }
                 if (string.Equals(p.BaseName, "Cloudflare WARP", StringComparison.OrdinalIgnoreCase))
@@ -178,9 +196,6 @@ namespace KatanaPowerToggle
                     Assert(plan.ProtectedPids.Contains(p.Pid), "Cloudflare WARP PID must be protected: " + p.Pid);
                 }
             }
-
-            Assert(foundAntigravity, "Antigravity should be detected in live process snapshot");
-            Assert(foundLanguageServer, "language_server should be detected in live process snapshot");
 
             for (int i = 0; i < plan.TargetsToKill.Count; i++)
             {
@@ -195,37 +210,38 @@ namespace KatanaPowerToggle
 
         private static void TestDisplayRefreshAndBrightnessInvariant()
         {
+            AppConfig cfg = AppConfig.CreateDefault();
             DisplayModeInfo initial = DisplayManager.GetCurrentMode();
             Assert(initial != null, "Should read current display mode");
             List<int> rates = DisplayManager.GetSupportedRefreshRatesForCurrentResolution();
-            Assert(rates.Contains(60), "Display should support 60 Hz");
-            Assert(rates.Contains(144), "Display should support 144 Hz");
+            Assert(rates.Count >= 1, "Display should report at least one supported refresh rate");
 
             int initialBrightness = ReadBrightness();
             Assert(initialBrightness >= 0, "Should read WmiMonitorBrightness");
 
+            bool supportsConfiguredRates = rates.Contains(cfg.BatteryRefreshRate) && rates.Contains(cfg.AcRefreshRate);
             string desktopName = GetCurrentDesktopName();
-            if (!string.Equals(desktopName, "Default", StringComparison.OrdinalIgnoreCase))
+            if (!supportsConfiguredRates || !string.Equals(desktopName, "Default", StringComparison.OrdinalIgnoreCase))
             {
                 Console.WriteLine(string.Format(
-                    "[PASS] TestDisplayRefreshAndBrightnessInvariant (enumerated=[{0}], current={1}Hz, brightness={2}; live switch deferred on non-Default desktop '{3}')",
+                    "[PASS] TestDisplayRefreshAndBrightnessInvariant (enumerated=[{0}], current={1}Hz, brightness={2}; live switch skipped on desktop '{3}')",
                     string.Join(",", rates.ToArray()), initial.Frequency, initialBrightness, desktopName));
                 return;
             }
 
             try
             {
-                string msg144;
-                bool ok144 = DisplayManager.SetRefreshRate(144, out msg144);
-                Assert(ok144, "Switching to 144 Hz failed: " + msg144);
-                Assert(DisplayManager.GetCurrentMode().Frequency == 144, "Current Hz should be 144");
-                Assert(ReadBrightness() == initialBrightness, "Brightness must remain unchanged after switching to 144 Hz");
+                string msgAc;
+                bool okAc = DisplayManager.SetRefreshRate(cfg.AcRefreshRate, out msgAc);
+                Assert(okAc, "Switching to AC Hz failed: " + msgAc);
+                Assert(DisplayManager.GetCurrentMode().Frequency == cfg.AcRefreshRate, "Current Hz should match AcRefreshRate");
+                Assert(ReadBrightness() == initialBrightness, "Brightness must remain unchanged after switching to AcRefreshRate");
 
-                string msg60;
-                bool ok60 = DisplayManager.SetRefreshRate(60, out msg60);
-                Assert(ok60, "Switching to 60 Hz failed: " + msg60);
-                Assert(DisplayManager.GetCurrentMode().Frequency == 60, "Current Hz should be 60");
-                Assert(ReadBrightness() == initialBrightness, "Brightness must remain unchanged after switching to 60 Hz");
+                string msgBat;
+                bool okBat = DisplayManager.SetRefreshRate(cfg.BatteryRefreshRate, out msgBat);
+                Assert(okBat, "Switching to Battery Hz failed: " + msgBat);
+                Assert(DisplayManager.GetCurrentMode().Frequency == cfg.BatteryRefreshRate, "Current Hz should match BatteryRefreshRate");
+                Assert(ReadBrightness() == initialBrightness, "Brightness must remain unchanged after switching to BatteryRefreshRate");
             }
             finally
             {
@@ -244,12 +260,14 @@ namespace KatanaPowerToggle
             AppConfig cfg = AppConfig.CreateDefault();
             string gpuId = GpuManager.ResolveGpuInstanceId(cfg.GpuInstanceId);
             Assert(!string.IsNullOrEmpty(gpuId), "Auto-detected NVIDIA GPU instance ID should not be empty");
+            string gpuLabel = GpuManager.GetGpuShortName(gpuId);
+            Assert(!string.IsNullOrEmpty(gpuLabel), "GPU short label should not be empty");
             GpuStatusInfo gpu = GpuManager.GetGpuStatus(gpuId);
             Assert(gpu != null, "GpuStatusInfo should not be null");
-            Assert(gpu.Kind != GpuStateKind.NotFound, "RTX 3070 device node should be found: " + gpu.DisplayText);
+            Assert(gpu.Kind != GpuStateKind.NotFound, "NVIDIA GPU device node should be found: " + gpu.DisplayText);
             Console.WriteLine(string.Format(
-                "[PASS] TestGpuStatusNonWaking (Kind={0}, Text={1}, PowerStateCode={2})",
-                gpu.Kind, gpu.DisplayText, gpu.PowerStateCode));
+                "[PASS] TestGpuStatusNonWaking (Label={0}, Kind={1}, Text={2}, PowerStateCode={3})",
+                gpuLabel, gpu.Kind, gpu.DisplayText, gpu.PowerStateCode));
         }
 
         private static void TestTelemetry()

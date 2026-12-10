@@ -219,8 +219,10 @@ namespace KatanaPowerToggle
             _lblTitle.AutoSize = true;
             Controls.Add(_lblTitle);
 
+            string gpuLabel = GpuManager.GetGpuShortName(_config.GpuInstanceId);
+
             _lblSubtitle = new Label();
-            _lblSubtitle.Text = "MSI Katana GF66  •  Parlaklığa Dokunulmaz";
+            _lblSubtitle.Text = "NVIDIA Optimus  •  Parlaklığa Dokunulmaz";
             _lblSubtitle.Font = new Font("Segoe UI", 8f, FontStyle.Regular);
             _lblSubtitle.ForeColor = TextMuted;
             _lblSubtitle.Location = new Point(67, 36);
@@ -276,7 +278,7 @@ namespace KatanaPowerToggle
             _autoCard.Controls.Add(_autoToggle);
 
             _btnBatteryMode = CreateModeButton(
-                "ŞARJ ALETİ YOK\n\n60 Hz  •  3070 Kapalı\nGereksiz Uygulamalar Temiz",
+                string.Format("ŞARJ ALETİ YOK\n\n{0} Hz  •  {1} Kapalı\nGereksiz Uygulamalar Temiz", _config.BatteryRefreshRate, gpuLabel),
                 new Point(20, 124),
                 new Size(212, 122),
                 AccentBatteryBg,
@@ -288,7 +290,7 @@ namespace KatanaPowerToggle
             Controls.Add(_btnBatteryMode);
 
             _btnAcMode = CreateModeButton(
-                "ŞARJ ALETİ VAR\n\n144 Hz  •  3070 Açık\nUygulamalar Otomatik Açık",
+                string.Format("ŞARJ ALETİ VAR\n\n{0} Hz  •  {1} Açık\nUygulamalar Otomatik Açık", _config.AcRefreshRate, gpuLabel),
                 new Point(248, 124),
                 new Size(212, 122),
                 AccentAcBg,
@@ -315,7 +317,7 @@ namespace KatanaPowerToggle
             _valBattery = AddMetricColumn(metricsPanel, "PİL", "-- %", 10, 98);
             _valWatts = AddMetricColumn(metricsPanel, "GÜÇ", "-- W", 114, 98);
             _valHz = AddMetricColumn(metricsPanel, "EKRAN", "-- Hz", 218, 94);
-            _valGpu = AddMetricColumn(metricsPanel, "RTX 3070", "...", 318, 112);
+            _valGpu = AddMetricColumn(metricsPanel, gpuLabel, "...", 318, 112);
 
             _lblStatus = new Label();
             _lblStatus.Text = BuildInitialStatusText();
@@ -369,14 +371,14 @@ namespace KatanaPowerToggle
 
             _trayMenu.Items.Add(new ToolStripSeparator());
 
-            ToolStripMenuItem batItem = new ToolStripMenuItem("Şarj Aleti Yok (60 Hz)");
+            ToolStripMenuItem batItem = new ToolStripMenuItem(string.Format("Şarj Aleti Yok ({0} Hz)", _config.BatteryRefreshRate));
             batItem.Click += delegate(object sender, EventArgs e)
             {
                 RunBatteryMode(false);
             };
             _trayMenu.Items.Add(batItem);
 
-            ToolStripMenuItem acItem = new ToolStripMenuItem("Şarj Aleti Var (144 Hz)");
+            ToolStripMenuItem acItem = new ToolStripMenuItem(string.Format("Şarj Aleti Var ({0} Hz)", _config.AcRefreshRate));
             acItem.Click += delegate(object sender, EventArgs e)
             {
                 RunAcMode(false);
@@ -588,9 +590,10 @@ namespace KatanaPowerToggle
             _autoCoordinator.OnManualOverride(IsPowerOnlineNow());
 
             _config = ConfigManager.LoadOrCreate(_configPath);
+            string gpuLabel = GpuManager.GetGpuShortName(_config.GpuInstanceId);
             SetBusy(true, triggeredAutomatically
-                ? "Otomatik Pil Modu: 60 Hz, uygulamalar temizleniyor, 3070 kapatılıyor..."
-                : "Pil modu uygulanıyor: 60 Hz, uygulamalar temizleniyor, 3070 kapatılıyor...");
+                ? string.Format("Otomatik Pil Modu: {0} Hz, uygulamalar temizleniyor, {1} kapatılıyor...", _config.BatteryRefreshRate, gpuLabel)
+                : string.Format("Pil modu uygulanıyor: {0} Hz, uygulamalar temizleniyor, {1} kapatılıyor...", _config.BatteryRefreshRate, gpuLabel));
 
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
@@ -634,9 +637,10 @@ namespace KatanaPowerToggle
             _autoCoordinator.OnManualOverride(IsPowerOnlineNow());
 
             _config = ConfigManager.LoadOrCreate(_configPath);
+            string gpuLabel = GpuManager.GetGpuShortName(_config.GpuInstanceId);
             SetBusy(true, triggeredAutomatically
-                ? "Otomatik Şarj Modu: 144 Hz, 3070 açılıyor, uygulamalar başlatılıyor..."
-                : "Şarj modu uygulanıyor: 144 Hz, 3070 açılıyor, uygulamalar başlatılıyor...");
+                ? string.Format("Otomatik Şarj Modu: {0} Hz, {1} açılıyor, uygulamalar başlatılıyor...", _config.AcRefreshRate, gpuLabel)
+                : string.Format("Şarj modu uygulanıyor: {0} Hz, {1} açılıyor, uygulamalar başlatılıyor...", _config.AcRefreshRate, gpuLabel));
 
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {

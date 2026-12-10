@@ -5,6 +5,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.ServiceProcess;
+using System.Text;
 
 namespace KatanaPowerToggle
 {
@@ -76,6 +77,7 @@ namespace KatanaPowerToggle
         }
 
         private static string _cachedAutoGpuId = null;
+        private static string _cachedAutoGpuName = null;
 
         public static string ResolveGpuInstanceId(string configuredInstanceId)
         {
@@ -91,7 +93,7 @@ namespace KatanaPowerToggle
             {
                 using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
                     "root\\CIMV2",
-                    "SELECT DeviceID FROM Win32_PnPEntity WHERE PNPClass = 'Display' AND DeviceID LIKE 'PCI\\\\VEN_10DE%'"))
+                    "SELECT DeviceID, Name FROM Win32_PnPEntity WHERE PNPClass = 'Display' AND DeviceID LIKE 'PCI\\\\VEN_10DE%'"))
                 {
                     foreach (ManagementObject obj in searcher.Get())
                     {
@@ -102,6 +104,8 @@ namespace KatanaPowerToggle
                             if (!string.IsNullOrEmpty(id))
                             {
                                 _cachedAutoGpuId = id;
+                                object nameObj = obj["Name"];
+                                _cachedAutoGpuName = nameObj != null ? nameObj.ToString() : "";
                                 return id;
                             }
                         }
@@ -112,6 +116,67 @@ namespace KatanaPowerToggle
             {
             }
             return "";
+        }
+
+        public static string GetGpuShortName(string configuredInstanceId)
+        {
+            string resolvedId = ResolveGpuInstanceId(configuredInstanceId);
+            string rawName = _cachedAutoGpuName;
+
+            if (!string.IsNullOrEmpty(resolvedId) &&
+                (!string.Equals(resolvedId, _cachedAutoGpuId, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(rawName)))
+            {
+                try
+                {
+                    string escapedId = resolvedId.Replace("\\", "\\\\").Replace("'", "\\'");
+                    using (ManagementObjectSearcher searcher = new ManagementObjectSearcher(
+                        "root\\CIMV2",
+                        "SELECT Name FROM Win32_PnPEntity WHERE DeviceID = '" + escapedId + "'"))
+                    {
+                        foreach (ManagementObject obj in searcher.Get())
+                        {
+                            object nameObj = obj["Name"];
+                            if (nameObj != null)
+                            {
+                                rawName = nameObj.ToString();
+                                break;
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            if (string.IsNullOrEmpty(rawName))
+            {
+                return "NVIDIA dGPU";
+            }
+
+            string clean = rawName.Trim();
+            string[] prefixes = new string[] { "NVIDIA ", "GeForce " };
+            for (int i = 0; i < prefixes.Length; i++)
+            {
+                if (clean.StartsWith(prefixes[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    clean = clean.Substring(prefixes[i].Length).Trim();
+                }
+            }
+            string[] suffixes = new string[] { " Laptop GPU", " Mobile", " Max-Q" };
+            for (int i = 0; i < suffixes.Length; i++)
+            {
+                if (clean.EndsWith(suffixes[i], StringComparison.OrdinalIgnoreCase))
+                {
+                    clean = clean.Substring(0, clean.Length - suffixes[i].Length).Trim();
+                }
+            }
+
+            if (string.IsNullOrEmpty(clean) || clean.Length > 20)
+            {
+                return "NVIDIA dGPU";
+            }
+            return clean;
         }
 
         public static GpuStatusInfo GetGpuStatus(string instanceId)
@@ -175,8 +240,11 @@ namespace KatanaPowerToggle
                     info.DisplayText = "D0 (Aktif)";
                     return info;
                 }
-                info.DisplayText = string.Format("Açık (D{0})", powerState - 1);
-                return info;
+                if (powerState >= 1 && powerState <= 4)
+                {
+                    info.DisplayText = string.Format("Açık (D{0})", powerState - 1);
+                    return info;
+                }
             }
 
             info.DisplayText = "Etkin";
@@ -205,26 +273,38 @@ namespace KatanaPowerToggle
                 psi.RedirectStandardOutput = true;
                 psi.RedirectStandardError = true;
 
+                string gpuLabel = GetGpuShortName(resolvedId);
+
                 using (Process p = Process.Start(psi))
                 {
+                    StringBuilder stderrBuilder = new StringBuilder();
+                    p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                    {
+                        if (e.Data != null)
+                        {
+                            if (stderrBuilder.Length > 0) stderrBuilder.Append(' ');
+                            stderrBuilder.Append(e.Data);
+                        }
+                    };
+                    p.BeginErrorReadLine();
                     string stdout = p.StandardOutput.ReadToEnd();
-                    string stderr = p.StandardError.ReadToEnd();
                     p.WaitForExit(20000);
+                    string stderr = stderrBuilder.ToString();
 
                     GpuStatusInfo statusAfter = GetGpuStatus(resolvedId);
                     if (enable && statusAfter.Kind != GpuStateKind.Disabled && statusAfter.Kind != GpuStateKind.NotFound)
                     {
-                        message = "RTX 3070 etkinleştirildi";
+                        message = gpuLabel + " etkinleştirildi";
                         return true;
                     }
                     if (!enable && statusAfter.Kind == GpuStateKind.Disabled)
                     {
-                        message = "RTX 3070 devre dışı bırakıldı";
+                        message = gpuLabel + " devre dışı bırakıldı";
                         return true;
                     }
                     if (p.ExitCode == 0)
                     {
-                        message = enable ? "RTX 3070 etkinleştirildi" : "RTX 3070 devre dışı";
+                        message = enable ? (gpuLabel + " etkinleştirildi") : (gpuLabel + " devre dışı");
                         return true;
                     }
 

@@ -1,3 +1,5 @@
+🇬🇧 **English** | 🇹🇷 [Türkçe](README.tr.md)
+
 <p align="center">
   <img src="assets/logo.png" width="96" alt="Katana Power Toggle Logo" />
 </p>
@@ -5,30 +7,55 @@
 <h1 align="center">Katana Power Toggle</h1>
 
 <p align="center">
-  Lightweight Windows utility for NVIDIA Optimus gaming laptops (built for MSI Katana GF66) to switch cleanly between Battery and AC power modes without touching screen brightness.
+  Lightweight, zero-dependency Windows utility for NVIDIA Optimus gaming laptops (built &amp; tested on MSI Katana GF66) to switch cleanly between Battery and AC power modes without touching screen brightness.
 </p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078D6?logo=windows&logoColor=white" alt="Windows 10/11 x64" />
+  <img src="https://img.shields.io/badge/.NET%20Framework-4.x-512BD4?logo=dotnet&logoColor=white" alt=".NET Framework 4.x" />
+  <img src="https://img.shields.io/badge/Dependencies-Zero-success" alt="Zero Dependencies" />
+  <img src="https://img.shields.io/badge/Tests-SelfTest%20Passing-brightgreen" alt="SelfTest Passing" />
+</p>
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    UI["MainForm / System Tray / AutoSwitchCoordinator"] --> Display["DisplayManager (Win32 EnumDisplaySettings / ChangeDisplaySettingsEx)"]
+    UI --> GPU["GpuManager (cfgmgr32.dll + pnputil.exe + Windows Services)"]
+    UI --> Proc["ProcessManager (WMI Process Tree + Shell Token Duplication)"]
+    UI --> Tel["PowerTelemetry (WMI BatteryStatus + D0/D3/Disabled State)"]
+```
 
 ---
 
 ## Features
 
 - **Two-Button Mode Switcher:**
-  - **ŞARJ ALETİ YOK (Battery Mode):** Switches display refresh rate to **60 Hz**, disables the NVIDIA dGPU via Device Manager (`pnputil`), pauses auto-respawning helper services (`NvContainerLocalSystem`, `MSI_Companion_Service`), and closes heavy background apps.
-  - **ŞARJ ALETİ VAR (AC Mode):** Restores display refresh rate to **144 Hz**, re-enables the NVIDIA dGPU, restarts paused services, and relaunches configured user apps **unelevated** (standard desktop token).
+  - **ŞARJ ALETİ YOK (Battery Mode):** Switches display refresh rate to the configured battery rate (default `60 Hz`), disables the NVIDIA dGPU via Device Manager (`pnputil`), pauses auto-respawning helper services (`NvContainerLocalSystem`, `MSI_Companion_Service`), and closes heavy background apps.
+  - **ŞARJ ALETİ VAR (AC Mode):** Restores display refresh rate to the configured AC rate (default `144 Hz`), re-enables the NVIDIA dGPU, restarts paused services, and relaunches configured user apps **unelevated** (standard desktop token via Explorer shell token duplication).
+- **Dynamic Hardware Detection:** Auto-detects your NVIDIA discrete GPU (`PCI\VEN_10DE*`) and displays its live short model label alongside your configured `BatteryRefreshRate` / `AcRefreshRate`.
 - **Optional Auto Mode (`Otomatik Mod`):**
   - Toggleable switch at the top of the window and in the System Tray menu (`NotifyIcon`).
-  - Monitors AC plug/unplug events (`SystemEvents.PowerModeChanged` + WMI polling) with a **2-second debounce** so brief cable flickers are ignored.
+  - Monitors AC plug/unplug events (`SystemEvents.PowerModeChanged` + WMI polling) with a configurable **2-second debounce** so brief cable flickers are ignored.
   - Persists preference in `config.json`.
 - **Brightness Untouched:** Never modifies screen brightness (`WmiMonitorBrightness`).
-- **Process Tree Protection:** Protects configured critical processes and the full descendant process tree of protected ancestors (e.g., IDE/agent processes and their child servers).
-- **Non-Waking GPU & Live Telemetry:** Reads live battery %, Watt draw, refresh rate, and dGPU status (`D0` / `D3` / `Disabled`) via `cfgmgr32.dll` and WMI without waking the NVIDIA GPU via `nvidia-smi`.
+- **Process Tree Protection:** Protects configured critical processes (`ProtectedProcesses`) and the full descendant process tree of protected ancestors (`ProtectedAncestors`, such as IDE/agent processes and their child language servers).
+- **Non-Waking GPU & Live Telemetry:** Reads live battery %, Watt draw, refresh rate, and dGPU power state (`D0` / `D3` / `Disabled`) directly via `cfgmgr32.dll` (`DEVPKEY_Device_PowerData`) and WMI without waking the NVIDIA GPU via `nvidia-smi`.
 - **Zero External Dependencies:** Pure GDI+ `.NET Framework 4.x` WinForms (~215 KB standalone `.exe`, ~10–15 MB RAM, zero GPU acceleration overhead).
+
+---
 
 ## Requirements
 
-- Windows 10 / 11 (x64)
-- Built-in `.NET Framework 4.x` (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`)
-- Administrator privileges via standard UAC prompt (`app.manifest` -> `requireAdministrator`) for `pnputil` and Windows service control
+- **Windows 10 / 11 (x64)**
+- Built-in **`.NET Framework 4.x`** (`C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe`)
+- Administrator privileges via standard UAC prompt (`app.manifest` → `requireAdministrator`) for `pnputil` and Windows service control
+
+---
 
 ## Build & Test
 
@@ -45,17 +72,29 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 .\tests\SelfTest.exe
 ```
 
+---
+
 ## Configuration (`config.json`)
 
 On first launch, `KatanaPowerToggle.exe` creates `config.json` next to the executable (ignored by git). You can also copy `config.example.json` to `config.json` and customize:
 
-- `BatteryRefreshRate` / `AcRefreshRate`: Target refresh rates (`60` / `144`).
-- `AutoSwitchEnabled` / `AutoSwitchDebounceSeconds`: Auto Mode toggle and debounce delay.
-- `GpuInstanceId`: Leave `""` to auto-detect the first NVIDIA `PCI\VEN_10DE*` display adapter, or specify an explicit PnP Instance ID.
-- `KillProcesses` & `KillPythonScriptsMatching`: Background apps and Python scripts to stop on battery.
-- `ProtectedProcesses` & `ProtectedAncestors`: Processes (and all child processes) that will never be terminated.
-- `AppsToRelaunchOnAc`: Applications to relaunch unelevated when switching back to AC mode.
+| Key | Description |
+| :--- | :--- |
+| `BatteryRefreshRate` / `AcRefreshRate` | Target display refresh rates for Battery and AC modes (defaults: `60` / `144`). |
+| `AutoSwitchEnabled` / `AutoSwitchDebounceSeconds` | Auto Mode state on startup and debounce delay in seconds (defaults: `false` / `2`). |
+| `GpuInstanceId` | Leave `""` to auto-detect the first NVIDIA `PCI\VEN_10DE*` display adapter, or specify an explicit PnP Instance ID. |
+| `ServicesToPauseOnBattery` | Windows services to stop on battery and restart on AC. |
+| `KillProcesses` & `KillPythonScriptsMatching` | Background apps and Python script command-line patterns to stop on battery. |
+| `ProtectedProcesses` & `ProtectedAncestors` | Processes (and full descendant trees) that will never be terminated. |
+| `AppsToRelaunchOnAc` | Applications to relaunch unelevated when switching back to AC mode. |
+
+---
+
+## Contributing & Security
+
+- Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for local build/test steps and C# compiler constraints.
+- See [SECURITY.md](SECURITY.md) for UAC privilege scope, token handling, and vulnerability reporting.
 
 ## License
 
-[MIT](LICENSE)
+Licensed under the [MIT License](LICENSE).
